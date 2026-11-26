@@ -13,12 +13,13 @@ describe("buildAuth", () => {
         BLUESURF_PASSWORD: "from-env",
       },
       () => ["alice", "from-store"],
+      () => null,
     );
     assert.ok(auth instanceof CookieAuth);
   });
 
   it("acepta SURF_COOKIE como fallback", () => {
-    const auth = buildAuth({ SURF_COOKIE: "from-surf" }, () => null);
+    const auth = buildAuth({ SURF_COOKIE: "from-surf" }, () => null, () => null);
     assert.ok(auth instanceof CookieAuth);
   });
 
@@ -29,6 +30,7 @@ describe("buildAuth", () => {
         BLUESURF_PASSWORD: "from-env",
       },
       () => ["alice", "from-store"],
+      () => null,
     );
     assert.ok(auth instanceof CredentialsAuth);
     assert.equal(auth.username, "alice");
@@ -36,13 +38,26 @@ describe("buildAuth", () => {
   });
 
   it("cae al almacén si no hay entorno", () => {
-    const auth = buildAuth({}, () => ["bob", "stored-secret"]);
+    const auth = buildAuth({}, () => ["bob", "stored-secret"], () => null);
     assert.ok(auth instanceof CredentialsAuth);
     assert.equal(auth.username, "bob");
     assert.equal(auth.password, "stored-secret");
   });
 
+  it("carga cookie en keyring para credenciales de entorno sin BLUESURF_COOKIE", () => {
+    const auth = buildAuth(
+      { BLUESURF_USERNAME: "alice", BLUESURF_PASSWORD: "secret" },
+      () => null,
+      () => "cached-cookie-value",
+    );
+    assert.ok(auth instanceof CredentialsAuth);
+    assert.equal((auth as CredentialsAuth).password, "secret");
+  });
+
   it("pide login cuando no hay nada configurado", () => {
-    assert.throws(() => buildAuth({}, () => null), /bluesurf-mcp login/);
+    assert.throws(
+      () => buildAuth({}, () => null, () => null),
+      /bluesurf-mcp login/,
+    );
   });
 });

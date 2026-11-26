@@ -11,7 +11,8 @@ function io(partial: Partial<CliIo> = {}): CliIo {
     ask: async () => "alice",
     askPassword: async () => "pw",
     env: {},
-    verify: async () => {},
+    verify: async () => "cookie-from-verify",
+    persistSessionCookie() {},
     save() {},
     clear() {},
     ...partial,
@@ -44,11 +45,16 @@ describe("cli", () => {
 
   it("login guarda tras validar", async () => {
     const saved: { username?: string; password?: string } = {};
+    const sessionCookies: { username?: string; cookie?: string } = {};
     let out = "";
     const code = await cmdLogin(
       io({
         stdout: (text) => {
           out += text;
+        },
+        persistSessionCookie: (username, cookie) => {
+          sessionCookies.username = username;
+          sessionCookies.cookie = cookie;
         },
         save: (username, password) => {
           saved.username = username;
@@ -58,6 +64,10 @@ describe("cli", () => {
     );
     assert.equal(code, 0);
     assert.deepEqual(saved, { username: "alice", password: "pw" });
+    assert.deepEqual(sessionCookies, {
+      username: "alice",
+      cookie: "cookie-from-verify",
+    });
     assert.match(out, /Credenciales guardadas/);
   });
 

@@ -7,6 +7,90 @@ import { BlueSurfClient } from "../src/client.js";
 import { BlueSurfSession } from "../src/session.js";
 
 describe("login", () => {
+  it("apply con cookie en caché no hace POST", async () => {
+    let posts = 0;
+    const client = new BlueSurfClient({
+      baseUrl: "https://surf.test",
+      fetchImpl: async (url) => {
+        posts += 1;
+        assert.equal(new URL(url).pathname, "/api/login");
+        return new Response("{}", { status: 200 });
+      },
+    });
+    try {
+      await client.login(
+        new CredentialsAuth("alice", "secret", {
+          initialSessionCookie: "cached-token",
+        }),
+      );
+      assert.equal(posts, 0);
+      assert.equal(client.sessionCookie(), "cached-token");
+    } finally {
+      await client.aclose();
+    }
+  });
+
+  it("refresh hace POST y persiste la cookie cuando shouldPersistSession", async () => {
+    let posts = 0;
+    const persisted: string[] = [];
+    const session = new BlueSurfSession({
+      baseUrl: "https://surf.test",
+      fetchImpl: async (url) => {
+        posts += 1;
+        assert.equal(new URL(url).pathname, "/api/login");
+        const headersOut = new Headers({ "content-type": "application/json" });
+        headersOut.append(
+          "set-cookie",
+          `${IDENTITY_COOKIE}=refreshed456; Path=/; HttpOnly`,
+        );
+        return new Response("{}", { status: 200, headers: headersOut });
+      },
+    });
+    const auth = new CredentialsAuth("alice", "secret", {
+      initialSessionCookie: "stale",
+      shouldPersistSession: true,
+      persistCookie: (_u, cookie) => persisted.push(cookie),
+    });
+    await session.login(auth);
+    try {
+      await auth.refresh(session);
+      assert.equal(posts, 1);
+      assert.equal(session.cookie(IDENTITY_COOKIE), "refreshed456");
+      assert.deepEqual(persisted, ["refreshed456"]);
+    } finally {
+      await session.aclose();
+    }
+  });
+
+  it("apply con POST persiste cuando shouldPersistSession", async () => {
+    let posts = 0;
+    const persisted: string[] = [];
+    const session = new BlueSurfSession({
+      baseUrl: "https://surf.test",
+      fetchImpl: async (url) => {
+        posts += 1;
+        assert.equal(new URL(url).pathname, "/api/login");
+        const headersOut = new Headers({ "content-type": "application/json" });
+        headersOut.append(
+          "set-cookie",
+          `${IDENTITY_COOKIE}=new789; Path=/; HttpOnly`,
+        );
+        return new Response("{}", { status: 200, headers: headersOut });
+      },
+    });
+    const auth = new CredentialsAuth("alice", "secret", {
+      shouldPersistSession: true,
+      persistCookie: (_u, cookie) => persisted.push(cookie),
+    });
+    await session.login(auth);
+    try {
+      assert.equal(posts, 1);
+      assert.deepEqual(persisted, ["new789"]);
+    } finally {
+      await session.aclose();
+    }
+  });
+
   it("guarda la cookie de sesión tras un 200", async () => {
     let seen: { method?: string; body?: unknown; origin?: string | null; referer?: string | null } =
       {};

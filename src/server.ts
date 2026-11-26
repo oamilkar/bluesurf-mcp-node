@@ -1,8 +1,10 @@
 /** Servidor MCP local para tickets de BlueSurf.
 
 Adaptador delgado: lee tickets, adjunta un archivo, publica un comentario
-y registra tiempo en el daily report. La cookie de sesión vive en memoria
-mientras corre el proceso.
+y registra tiempo en el daily report. Reutiliza un solo cliente HTTP por
+proceso. La cookie de sesión vive en memoria mientras corre el proceso; con
+credenciales (no ``BLUESURF_COOKIE``) se puede guardar en el keyring del SO
+para evitar un POST a ``/api/login`` al arrancar.
 La contraseña, si hace falta, sale del almacén del sistema (servicio
 `bluesurf-mcp-node`) o de las variables de entorno.
 */
@@ -15,7 +17,7 @@ import type { AuthProvider } from "./auth.js";
 import { CookieAuth, CredentialsAuth } from "./auth.js";
 import { BlueSurfClient } from "./client.js";
 import { DEFAULT_BASE_URL } from "./constants.js";
-import { loadStored } from "./credentials-store.js";
+import { loadSessionCookie, loadStored } from "./credentials-store.js";
 import { envValue } from "./env.js";
 import type { RegistrarTiempoInput } from "./client.js";
 import {
@@ -59,16 +61,27 @@ const AUTH_ERROR =
 export function buildAuth(
   env: NodeJS.ProcessEnv = process.env,
   load: () => readonly [string, string] | null = () => loadStored(),
+  loadCachedSessionCookie: (username: string) => string | null = loadSessionCookie,
 ): AuthProvider {
   const cookie = envValue(env, "BLUESURF_COOKIE", "SURF_COOKIE");
   if (cookie) return new CookieAuth(cookie);
 
   const username = envValue(env, "BLUESURF_USERNAME", "SURF_USERNAME");
   const password = envValue(env, "BLUESURF_PASSWORD", "SURF_PASSWORD");
-  if (username && password) return new CredentialsAuth(username, password);
+  if (username && password) {
+    return new CredentialsAuth(username, password, {
+      initialSessionCookie: loadCachedSessionCookie(username),
+      shouldPersistSession: true,
+    });
+  }
 
   const stored = load();
-  if (stored) return new CredentialsAuth(stored[0], stored[1]);
+  if (stored) {
+    return new CredentialsAuth(stored[0], stored[1], {
+      initialSessionCookie: loadCachedSessionCookie(stored[0]),
+      shouldPersistSession: true,
+    });
+  }
 
   throw new Error(AUTH_ERROR);
 }
@@ -85,23 +98,31 @@ async function defaultOpenClient(): Promise<SurfClient> {
 
 let openClient: () => Promise<SurfClient> = defaultOpenClient;
 
+/** Cliente compartido por proceso; se invalida al cambiar ``setClientFactory``. */
+let sharedClientPromise: Promise<SurfClient> | null = null;
+
 export function setClientFactory(factory: () => Promise<SurfClient>): void {
   openClient = factory;
+  sharedClientPromise = null;
 }
 
 export function resetClientFactory(): void {
   openClient = defaultOpenClient;
+  sharedClientPromise = null;
+}
+
+async function getSharedClient(): Promise<SurfClient> {
+  if (sharedClientPromise === null) {
+    sharedClientPromise = openClient();
+  }
+  return sharedClientPromise;
 }
 
 async function usingClient<T>(
   fn: (client: SurfClient) => Promise<T>,
 ): Promise<T> {
-  const client = await openClient();
-  try {
-    return await fn(client);
-  } finally {
-    await client.aclose();
-  }
+  const client = await getSharedClient();
+  return fn(client);
 }
 
 export async function misProyectos(): Promise<Record<string, unknown>[]> {

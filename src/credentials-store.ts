@@ -21,6 +21,11 @@ export const KEYRING_SERVICE = "bluesurf-mcp-node";
 
 const CONFIG_FILENAME = "config.json";
 
+/** Cuenta de keyring para la cookie de sesión (no colisiona con la entrada de la contraseña). */
+export function sessionKeyringUsername(username: string): string {
+  return `${username}::session`;
+}
+
 export interface Keyring {
   getPassword(service: string, username: string): string | null;
   setPassword(service: string, username: string, password: string): void;
@@ -60,6 +65,49 @@ export function loadStored(
   return [username, password];
 }
 
+export function loadSessionCookie(
+  username: string,
+  options: StoreOptions = {},
+): string | null {
+  if (!username) return null;
+  return (
+    keyringOf(options).getPassword(
+      KEYRING_SERVICE,
+      sessionKeyringUsername(username),
+    ) ?? null
+  );
+}
+
+export function saveSessionCookie(
+  username: string,
+  cookieValue: string,
+  options: StoreOptions = {},
+): void {
+  if (!username || !cookieValue) {
+    throw new Error("username y cookieValue son obligatorios");
+  }
+  keyringOf(options).setPassword(
+    KEYRING_SERVICE,
+    sessionKeyringUsername(username),
+    cookieValue,
+  );
+}
+
+export function clearSessionCookie(
+  username: string,
+  options: StoreOptions = {},
+): void {
+  if (!username) return;
+  try {
+    keyringOf(options).deletePassword(
+      KEYRING_SERVICE,
+      sessionKeyringUsername(username),
+    );
+  } catch {
+    // Idempotente: si no había cookie guardada, se ignora.
+  }
+}
+
 export function saveStored(
   username: string,
   password: string,
@@ -73,6 +121,7 @@ export function saveStored(
   const previous = readUsername(file);
   if (previous && previous !== username) {
     forgetPassword(options, previous);
+    clearSessionCookie(previous, options);
   }
 
   mkdirSync(directory, { recursive: true });
@@ -88,7 +137,10 @@ export function saveStored(
 export function clearStored(options: StoreOptions = {}): void {
   const file = configFile(options);
   const username = readUsername(file);
-  if (username) forgetPassword(options, username);
+  if (username) {
+    forgetPassword(options, username);
+    clearSessionCookie(username, options);
+  }
   if (existsSync(file)) unlinkSync(file);
 }
 

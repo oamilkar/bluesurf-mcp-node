@@ -7,8 +7,11 @@ import { afterEach, describe, it } from "node:test";
 import {
   KEYRING_SERVICE,
   clearStored,
+  loadSessionCookie,
   loadStored,
+  saveSessionCookie,
   saveStored,
+  sessionKeyringUsername,
   type Keyring,
 } from "../src/credentials-store.js";
 
@@ -81,9 +84,14 @@ describe("credentials store", () => {
     const keyring = memoryKeyring();
     const options = { directory: dir, keyring };
     saveStored("alice", "old", options);
+    saveSessionCookie("alice", "cookie-alice", options);
     saveStored("bob", "new", options);
     assert.deepEqual(loadStored(options), ["bob", "new"]);
     assert.equal(keyring.get(KEYRING_SERVICE, "alice"), null);
+    assert.equal(
+      keyring.get(KEYRING_SERVICE, sessionKeyringUsername("alice")),
+      null,
+    );
     assert.equal(keyring.get(KEYRING_SERVICE, "bob"), "new");
   });
 
@@ -92,8 +100,10 @@ describe("credentials store", () => {
     const keyring = memoryKeyring();
     const options = { directory: dir, keyring };
     saveStored("alice", "s3cret", options);
+    saveSessionCookie("alice", "sess", options);
     clearStored(options);
     assert.equal(loadStored(options), null);
+    assert.equal(loadSessionCookie("alice", options), null);
     assert.equal(existsSync(path.join(dir, "config.json")), false);
     clearStored(options);
     assert.equal(loadStored(options), null);

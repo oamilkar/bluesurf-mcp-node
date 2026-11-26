@@ -10,7 +10,11 @@ import { stdin, stdout } from "node:process";
 import { AuthError, CredentialsAuth } from "./auth.js";
 import { BlueSurfClient } from "./client.js";
 import { DEFAULT_BASE_URL } from "./constants.js";
-import { clearStored, saveStored } from "./credentials-store.js";
+import {
+  clearStored,
+  saveSessionCookie,
+  saveStored,
+} from "./credentials-store.js";
 import { envValue } from "./env.js";
 import { runServer } from "./server.js";
 
@@ -29,7 +33,13 @@ export interface CliIo {
   ask: (prompt: string) => Promise<string>;
   askPassword: (prompt: string) => Promise<string>;
   env: NodeJS.ProcessEnv;
-  verify: (username: string, password: string, baseUrl: string) => Promise<void>;
+  verify: (
+    username: string,
+    password: string,
+    baseUrl: string,
+  ) => Promise<string>;
+  /** Guarda la cookie de sesión en el keyring (sustituible en tests). */
+  persistSessionCookie: (username: string, cookieValue: string) => void;
   save: (username: string, password: string) => void;
   clear: () => void;
 }
@@ -70,8 +80,9 @@ export async function cmdLogin(io: CliIo): Promise<number> {
   const baseUrl =
     envValue(io.env, "BLUESURF_BASE_URL", "SURF_BASE_URL") || DEFAULT_BASE_URL;
   io.stdout("Validando contra BlueSurf…\n");
+  let sessionCookie: string;
   try {
-    await io.verify(username, password, baseUrl);
+    sessionCookie = await io.verify(username, password, baseUrl);
   } catch (error) {
     if (error instanceof AuthError) {
       io.stderr(`ERROR: login rechazado: ${error.message}\n`);
@@ -80,6 +91,7 @@ export async function cmdLogin(io: CliIo): Promise<number> {
     throw error;
   }
 
+  io.persistSessionCookie(username, sessionCookie);
   io.save(username, password);
   io.stdout("Credenciales guardadas en el almacén del sistema.\n");
   io.stdout("En mcp.json no hace falta poner usuario ni contraseña.\n");
@@ -96,10 +108,19 @@ async function verifyCredentials(
   username: string,
   password: string,
   baseUrl: string,
-): Promise<void> {
+): Promise<string> {
   const client = new BlueSurfClient({ baseUrl });
   try {
-    await client.login(new CredentialsAuth(username, password));
+    await client.login(
+      new CredentialsAuth(username, password, { shouldPersistSession: false }),
+    );
+    const cookie = client.sessionCookie();
+    if (!cookie) {
+      throw new AuthError(
+        "El login respondió sin la cookie de sesión esperada",
+      );
+    }
+    return cookie;
   } finally {
     await client.aclose();
   }
@@ -117,6 +138,9 @@ function createIo(overrides: Partial<CliIo>): CliIo {
     askPassword,
     env: process.env,
     verify: verifyCredentials,
+    persistSessionCookie: (username, cookieValue) => {
+      saveSessionCookie(username, cookieValue);
+    },
     save: (username, password) => {
       saveStored(username, password);
     },
